@@ -1,0 +1,148 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Foori kliendi leht</title>
+  <style>
+    body { font-family: sans-serif; display:flex; gap:20px; padding:20px; }
+    .foor { width:140px; background:#222; padding:12px; border-radius:10px; color:white; }
+    .lamp { width:72px; height:72px; margin:10px auto; border-radius:50%; background:#333; box-shadow: inset 0 -6px 10px rgba(0,0,0,0.7); }
+    .lamp.on { box-shadow: 0 0 20px rgba(255,255,255,0.2); }
+    .lamp.red.on { background: red; }
+    .lamp.yellow.on { background: yellow; }
+    .lamp.green.on { background: green; }
+    .lamp.dim { opacity:0.25; }
+    .ped { width:40px; height:40px; margin:6px auto; border-radius:6px; background:#333; }
+    .ped.on { box-shadow: 0 0 15px rgba(0,255,0,0.6); background: green; }
+    .ped.red { background:red; }
+    .ped.red.on { box-shadow: 0 0 15px rgba(255,0,0,0.6); }
+    .label { text-align:center; font-size:14px; margin-top:8px; }
+    .pedButton { margin-top:10px; display:block; text-align:center; }
+    button { padding:6px 12px; border:none; border-radius:6px; cursor:pointer; background:#555; color:white; }
+    button:hover { background:#777; }
+  </style>
+</head>
+<body>
+  <div class="foor" id="foor">
+    <div class="lamp red dim" id="red"></div>
+    <div class="lamp yellow dim" id="ry"></div>
+    <div class="lamp green dim" id="green"></div>
+    <div style="display:flex; justify-content:center;">
+      <div class="ped red dim" id="ped"></div>
+    </div>
+    <div class="label" id="lbl">Foor #?</div>
+    <div style="font-size:12px;margin-top:8px;" id="info"></div>
+    <div class="pedButton">
+      <button id="pedRequestBtn">Jalakäia Nupp</button>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const urlParams = new URLSearchParams(location.search);
+    const foorinr = urlParams.get('foorinr') || '1';
+    document.getElementById('lbl').innerText = 'Foor #' + foorinr;
+
+    const socket = io();
+
+    let cycleMs = 20000;
+    let offsetMs = 0;
+    let phaseDur = { red:4000, ry:1000, green:10000, fg:2000, yellow:3000 };
+    let lastSync = Date.now();
+    let pedRequestPending = false;
+
+    // UI refs
+    const redEl = document.getElementById('red');
+    const ryEl = document.getElementById('ry');
+    const greenEl = document.getElementById('green');
+    const pedEl = document.getElementById('ped');
+    const infoEl = document.getElementById('info');
+    const pedBtn = document.getElementById('pedRequestBtn');
+
+    pedBtn.addEventListener('click', () => {
+      pedRequestPending = true;
+      socket.emit('pedRequest', { foorinr });
+    });
+
+    function applyPhaseState(phaseName, subState) {
+      // Kõik tuled vaikseks
+      redEl.classList.remove('on'); ryEl.classList.remove('on'); greenEl.classList.remove('on');
+      redEl.classList.add('dim'); ryEl.classList.add('dim'); greenEl.classList.add('dim');
+      pedEl.classList.remove('on'); pedEl.classList.add('dim');
+      pedEl.classList.remove('red'); pedEl.classList.add('red');
+
+      if (phaseName === 'red') {
+        redEl.classList.add('on'); redEl.classList.remove('dim');
+        if(pedRequestPending){
+          pedEl.classList.add('on'); // jalakäia roheline
+          pedEl.classList.remove('dim');
+          pedRequestPending = false;
+        } else {
+          pedEl.classList.add('red'); // jalakäia punane
+        }
+      } else if (phaseName === 'ry') {
+        redEl.classList.add('on'); redEl.classList.remove('dim');
+        ryEl.classList.add('on'); ryEl.classList.remove('dim');
+        pedEl.classList.add('red');
+      } else if (phaseName === 'green') {
+        greenEl.classList.add('on'); greenEl.classList.remove('dim');
+        pedEl.classList.add('red');
+      } else if (phaseName === 'fg') {
+        if (subState && subState.blinkOn) {
+          greenEl.classList.add('on'); greenEl.classList.remove('dim');
+        } else {
+          greenEl.classList.remove('on'); greenEl.classList.add('dim');
+        }
+        pedEl.classList.add('red');
+      } else if (phaseName === 'yellow') {
+        ryEl.classList.add('on'); ryEl.classList.remove('dim');
+        greenEl.classList.remove('on'); greenEl.classList.add('dim');
+        pedEl.classList.add('red');
+      }
+    }
+
+    function computeLocalPhase(nowMs) {
+      const serverTsAtSync = lastSync.serverTs;
+      const recvMs = lastSync.recv;
+      const estServerNow = serverTsAtSync + (Date.now() - recvMs);
+      let localPos = ((estServerNow + offsetMs) % cycleMs + cycleMs) % cycleMs;
+      const order = ['red','ry','green','fg','yellow'];
+      const durations = [phaseDur.red, phaseDur.ry, phaseDur.green, phaseDur.fg, phaseDur.yellow];
+      let acc = 0;
+      for (let i=0;i<order.length;i++){
+        const d = durations[i];
+        if (localPos >= acc && localPos < acc + d) {
+          const tInto = localPos - acc;
+          return { phase: order[i], tInto, phaseDur: d, phaseIndex: i };
+        }
+        acc += d;
+      }
+      return { phase: 'red', tInto:0, phaseDur: phaseDur.red, phaseIndex:0 };
+    }
+
+    let blinkState = false;
+    setInterval(()=> {
+      const now = Date.now();
+      const p = computeLocalPhase(now);
+      if (p.phase === 'fg') {
+        const period = 500;
+        blinkState = Math.floor(p.tInto / period) % 2 === 0;
+        applyPhaseState('fg', { blinkOn: blinkState });
+      } else {
+        applyPhaseState(p.phase);
+      }
+      infoEl.innerText = `phase=${p.phase} tInto=${Math.round(p.tInto)}ms offset=${offsetMs}ms cycle=${cycleMs}ms`;
+    }, 120);
+
+    socket.on('connect', ()=> { socket.emit('requestSync'); });
+
+    socket.on('sync', (payload) => {
+      lastSync = { serverTs: payload.serverTs, recv: Date.now() };
+      cycleMs = payload.cycleMs;
+      phaseDur = payload.phaseDur;
+      offsetMs = payload.offsets && payload.offsets[foorinr] !== undefined ? payload.offsets[foorinr] : 0;
+      infoEl.innerText = 'Synced. offset=' + offsetMs + 'ms cycle=' + cycleMs + 'ms';
+    });
+  </script>
+</body>
+</html>

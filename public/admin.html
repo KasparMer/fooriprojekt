@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Foori Admin</title>
+<style>
+body { font-family: Arial; background:#121212; color:#eee; padding:20px }
+.panel { background:#1c1c1c; padding:15px; border-radius:8px; margin-bottom:20px }
+button { background:#007bff; border:none; padding:6px 10px; color:white; cursor:pointer }
+input, select { background:#222; color:#eee; border:1px solid #555; padding:5px }
+</style>
+</head>
+
+<body>
+
+<h3>Foori Adminpaneel</h3>
+
+<div class="panel">
+  Kiirus (km/h):
+  <input id="speed" value="50">
+  <button onclick="setSpeed()">Määra</button>
+</div>
+
+<div class="panel">
+  <h4>Fooride kaugused</h4>
+  <div id="dists"></div>
+</div>
+
+<div class="panel">
+  <h4>Sundseisund</h4>
+  <select id="foor">
+    <option value="1">Foor 1</option>
+    <option value="2">Foor 2</option>
+    <option value="3">Foor 3</option>
+  </select>
+  <select id="state">
+    <option value="NORMAL">Normal</option>
+    <option value="AUTO_GREEN">Auto roheline</option>
+    <option value="AUTO_RED">Auto punane</option>
+    <option value="ALL_RED">Kõik punane</option>
+  </select>
+  <button onclick="force()">Rakenda</button>
+</div>
+
+<div class="panel">
+  <h4>Logid</h4>
+  <pre id="logs" style="max-height:200px; overflow:auto"></pre>
+</div>
+
+<script>
+async function setSpeed() {
+  await fetch("/api/setSpeed?kmh=" + speed.value)
+}
+
+const conf = {1:0,2:150,3:300}
+const dists = document.getElementById("dists")
+
+for (const k in conf) {
+  dists.innerHTML += `
+    Foor ${k}:
+    <input id="d${k}" value="${conf[k]}">
+    <button onclick="setDist(${k})">OK</button><br><br>`
+}
+
+async function setDist(k) {
+  await fetch("/api/setDistance", {
+    method:"POST",
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ foorinr:k, distance:Number(d["d"+k].value) })
+  })
+}
+
+async function force() {
+  await fetch("/api/forceState", {
+    method:"POST",
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      foorinr:foor.value,
+      state:state.value
+    })
+  })
+}
+
+async function loadLogs() {
+  const r = await fetch("/api/logs")
+  const l = await r.json()
+  logs.textContent = l.map(x =>
+    `[${x.ts}] ${x.type}: ${x.msg}`).join("\n")
+}
+setInterval(loadLogs, 2000)
+</script>
+
+</body>
+</html>

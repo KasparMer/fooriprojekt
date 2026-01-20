@@ -1,0 +1,162 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Fooride simulatsioon + auto</title>
+<style>
+  body { font-family: Arial; margin:0; padding:20px; background:#1a1a1a; color:#eee; }
+  h2 { margin-top:0; margin-bottom:10px; }
+  #info { margin-bottom:15px; font-size:16px; background:#222; padding:8px 12px; border-radius:6px; border:1px solid #444; display:inline-block; }
+  canvas { border-radius:10px; display:block; background:#2a2a2a; }
+</style>
+</head>
+<body>
+
+<h2>Reaalajas fooride simulatsioon</h2>
+<div id="info">Ühendun serveriga...</div>
+<canvas id="map" width="800" height="250"></canvas>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const canvas = document.getElementById("map");
+const ctx = canvas.getContext("2d");
+
+let scale = 2; // px per meter
+let speed = 50;
+let cycleMs = 20000;
+let offsets = {};
+let phaseDur = { red:4000, ry:1000, green:10000, fg:2000, yellow:3000 };
+let lastSync = { serverTs: Date.now(), recv: Date.now() };
+let foorConfig = {};
+let carPos = 0;
+let lastFrameTime = Date.now();
+
+function computePhase(foorId) {
+  const serverNow = (lastSync.serverTs||Date.now()) + (Date.now()-(lastSync.recv||Date.now()));
+  const offset = offsets[foorId] || 0;
+  let local = ((serverNow + offset) % cycleMs + cycleMs) % cycleMs;
+  const phases=["red","ry","green","fg","yellow"];
+  const d=[phaseDur.red||4000, phaseDur.ry||1000, phaseDur.green||10000, phaseDur.fg||2000, phaseDur.yellow||3000];
+  let acc=0;
+  for(let i=0;i<phases.length;i++){
+    if(local>=acc && local<acc+d[i]){
+      let blink=false;
+      if(phases[i]==="fg") blink=Math.floor((local-acc)/500)%2===0;
+      return {phase:phases[i], blink};
+    }
+    acc+=d[i];
+  }
+  return {phase:'red', blink:false};
+}
+
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // tee kuvamine
+  ctx.fillStyle="#3a3a3a";
+  ctx.fillRect(20,180,canvas.width-40,40);
+  ctx.strokeStyle="#555";
+  ctx.lineWidth=2;
+  ctx.setLineDash([15,15]);
+  ctx.beginPath();
+  ctx.moveTo(20,200);
+  ctx.lineTo(canvas.width-20,200);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // kiiruse saamine
+  ctx.font="18px Arial";
+  ctx.fillStyle="#fff";
+  ctx.fillText(`Kiirus: ${speed ?? '??'} km/h`,20,30);
+
+  // kuvatavad foorid
+  for(const id of Object.keys(foorConfig)){
+    const dist=(foorConfig[id] && foorConfig[id].distance) || 0;
+    const x=40+dist*scale;
+    const y=200;
+
+    const state = computePhase(id);
+
+    // foori postid
+    ctx.fillStyle="#111";
+    ctx.fillRect(x-5, y-75, 10, 75);
+
+    // foori tuled
+    const lampRadius=8;
+    const lampSpacing=22;
+    const lamps=["red","yellow","green"];
+    lamps.forEach((color,i)=>{
+      ctx.beginPath();
+      ctx.arc(x, y-65 + i*lampSpacing, lampRadius, 0, Math.PI*2);
+      let active=false;
+      if(state.phase==="red" && color==="red") active=true;
+      if(state.phase==="ry" && (color==="red" || color==="yellow")) active=true;
+      if(state.phase==="green" && color==="green") active=true;
+      if(state.phase==="fg" && color==="green" && state.blink) active=true;
+      if(state.phase==="yellow" && color==="yellow") active=true;
+      ctx.fillStyle = active ? color : "#222";
+      ctx.shadowColor = ctx.fillStyle;
+      ctx.shadowBlur = active ? 10 : 0;
+      ctx.fill();
+      ctx.shadowBlur=0;
+    });
+
+    // foor
+    ctx.font="14px Arial";
+    ctx.fillStyle="#fff";
+    ctx.fillText(`Foor ${id}`, x-20, y+25);
+  }
+
+  // auto
+  const carX=40+carPos*scale;
+  ctx.fillStyle="#00aaff";
+  ctx.shadowColor="rgba(0,0,0,0.5)";
+  ctx.shadowBlur=10;
+  ctx.fillRect(carX-20,190,40,20);
+  ctx.shadowBlur=0;
+}
+
+//auto andmed
+function updateCar() {
+  const now=Date.now();
+  const dt=(now-lastFrameTime)/1000;
+  lastFrameTime=now;
+
+  const future=Object.keys(foorConfig).map(k=>({id:Number(k), dist:foorConfig[k].distance})).sort((a,b)=>a.dist-b.dist);
+  for(const f of future){
+    if(f.dist<=carPos+0.5) continue;
+    const state=computePhase(String(f.id));
+    if(state.phase==="red"||state.phase==="ry"||state.phase==="yellow"){
+      if(f.dist-carPos<3) return;
+      break;
+    }
+    break;
+  }
+
+  const v=(speed ?? 50)*1000/3600;
+  carPos+=v*dt;
+  const maxDist=Math.max(...Object.values(foorConfig).map(f=>f.distance))+25; // ainult 25 m tee lõpus
+  if(carPos>maxDist) carPos=0;
+}
+
+function frame(){ updateCar(); draw(); requestAnimationFrame(frame); }
+frame();
+
+// sünk serveriga
+const socket=io();
+socket.on("connect",()=>socket.emit("requestSync"));
+socket.on("sync", payload=>{
+  lastSync={serverTs:payload.serverTs ?? Date.now(), recv:Date.now()};
+  cycleMs=payload.cycleMs ?? cycleMs;
+  offsets=payload.offsets ?? offsets;
+  phaseDur=payload.phaseDur ?? phaseDur;
+  speed=payload.speedKmh ?? speed;
+  foorConfig=payload.distances ?? foorConfig; // administ tulevad kaugused
+  document.getElementById("info").innerText=
+    `Sünkroniseeritud • kiirus: ${speed ?? '??'} km/h`;
+});
+
+</script>
+
+</body>
+</html>

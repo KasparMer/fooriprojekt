@@ -1,0 +1,23 @@
+{
+  "name": "fooriprojekt",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@serialport/bindings": "^10.0.1",
+    "@serialport/parser-readline": "^13.0.0",
+    "@serialport/stream": "^13.0.0",
+    "express": "^5.2.1",
+    "node-fetch": "^3.3.2",
+    "serialport": "^13.0.0",
+    "socket.io": "^4.8.3"
+  },
+  "description": ""
+}

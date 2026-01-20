@@ -1,0 +1,178 @@
+// ========= FOOR 1 – SERVERI JÄLGIJA (index.html loogika) =========
+
+// ---- PINNID (MUUTMATA) ----
+const int CAR_RED    = 11;
+const int CAR_YELLOW = 10;
+const int CAR_GREEN  = 9;
+
+const int PED_RED    = 5;
+const int PED_GREEN  = 6;
+
+const int BUTTON_PIN = 2;
+
+// ---- NUPP ----
+unsigned long lastButtonTime = 0;
+const unsigned long BUTTON_DELAY = 1000;
+
+// ---- FAAS ----
+enum Phase {
+  RED,
+  RY,
+  GREEN,
+  FG,
+  YELLOW
+};
+
+Phase currentPhase = RED;
+
+// ---- VILKUMINE ----
+unsigned long lastBlinkTime = 0;
+bool blinkState = false;
+const unsigned long BLINK_INTERVAL = 500; // 2Hz
+
+// ---- PED FLAG ----
+bool pedActive = false;
+
+// ---- SETUP ----
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(CAR_RED, OUTPUT);
+  pinMode(CAR_YELLOW, OUTPUT);
+  pinMode(CAR_GREEN, OUTPUT);
+  pinMode(PED_RED, OUTPUT);
+  pinMode(PED_GREEN, OUTPUT);
+
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+
+  setAllRed();
+}
+
+// ---- LOOP ----
+void loop() {
+  readSerial();
+  readButton();
+  handleBlink();
+  updatePed();
+}
+
+// ---- SERVER → ARDUINO ----
+void readSerial() {
+  if (!Serial.available()) return;
+
+  String cmd = Serial.readStringUntil('\n');
+  cmd.trim();
+
+  if (cmd == "F1_RED") {
+    currentPhase = RED;
+    applyRed();
+  }
+  else if (cmd == "F1_RY") {
+    currentPhase = RY;
+    applyRY();
+  }
+  else if (cmd == "F1_GREEN") {
+    currentPhase = GREEN;
+    applyGreen();
+  }
+  else if (cmd == "F1_FG") {
+    currentPhase = FG;
+    blinkState = false;
+    lastBlinkTime = millis();
+  }
+  else if (cmd == "F1_YELLOW") {
+    currentPhase = YELLOW;
+    applyYellow();
+  }
+  else if (cmd == "F1_PED_GREEN") {
+    // pane flag, et PED_LED põleks
+    pedActive = true;
+  }
+}
+
+// ---- NUPP → SERVER ----
+void readButton() {
+  if (digitalRead(BUTTON_PIN) == LOW) {
+    if (millis() - lastButtonTime > BUTTON_DELAY) {
+      Serial.println("F1_PED_REQUEST");
+      lastButtonTime = millis();
+    }
+  }
+}
+
+// ---- VILKUV ROHELINE ----
+void handleBlink() {
+  if (currentPhase != FG) return;
+
+  if (millis() - lastBlinkTime >= BLINK_INTERVAL) {
+    blinkState = !blinkState;
+    lastBlinkTime = millis();
+
+    digitalWrite(CAR_GREEN, blinkState ? HIGH : LOW);
+    digitalWrite(CAR_RED, LOW);
+    digitalWrite(CAR_YELLOW, LOW);
+
+    // jalakäija punane jääb põlema FG faasis
+    digitalWrite(PED_RED, HIGH);
+    digitalWrite(PED_GREEN, LOW);
+  }
+}
+
+// ---- PED LED ----
+void updatePed() {
+  if (pedActive && currentPhase == RED) {
+    digitalWrite(PED_RED, LOW);
+    digitalWrite(PED_GREEN, HIGH);
+  } else {
+    digitalWrite(PED_RED, HIGH);
+    digitalWrite(PED_GREEN, LOW);
+    // reset flag pärast punase lõppu
+    if (currentPhase == RED) pedActive = false;
+  }
+}
+
+// ---- FAASID ----
+void applyRed() {
+  digitalWrite(CAR_RED, HIGH);
+  digitalWrite(CAR_YELLOW, LOW);
+  digitalWrite(CAR_GREEN, LOW);
+
+  digitalWrite(PED_RED, HIGH);
+  digitalWrite(PED_GREEN, LOW);
+}
+
+void applyRY() {
+  digitalWrite(CAR_RED, HIGH);
+  digitalWrite(CAR_YELLOW, HIGH);
+  digitalWrite(CAR_GREEN, LOW);
+
+  digitalWrite(PED_RED, HIGH);
+  digitalWrite(PED_GREEN, LOW);
+}
+
+void applyGreen() {
+  digitalWrite(CAR_RED, LOW);
+  digitalWrite(CAR_YELLOW, LOW);
+  digitalWrite(CAR_GREEN, HIGH);
+
+  digitalWrite(PED_RED, HIGH);
+  digitalWrite(PED_GREEN, LOW);
+}
+
+void applyYellow() {
+  digitalWrite(CAR_RED, LOW);
+  digitalWrite(CAR_YELLOW, HIGH);
+  digitalWrite(CAR_GREEN, LOW);
+
+  digitalWrite(PED_RED, HIGH);
+  digitalWrite(PED_GREEN, LOW);
+}
+
+void setAllRed() {
+  digitalWrite(CAR_RED, HIGH);
+  digitalWrite(CAR_YELLOW, LOW);
+  digitalWrite(CAR_GREEN, LOW);
+
+  digitalWrite(PED_RED, HIGH);
+  digitalWrite(PED_GREEN, LOW);
+}
